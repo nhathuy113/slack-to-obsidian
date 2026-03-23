@@ -1,0 +1,23 @@
+# Sửa file này để chọn channel cần sync.
+# - whitelist-fetch_daily: fetch tin nhắn 1 ngày gần nhất.
+# - critical-fetch_all:    fetch toàn bộ tin nhắn (không giới hạn thời gian).
+# - blacklist-ignore_fetch: bỏ qua hoàn toàn.
+# Channel không nằm trong list nào sẽ bị bỏ qua.
+
+whitelist-fetch_daily:
+- msg-badminton-tuesday
+- msg-coaching-platform-dev
+critical-fetch_all: 
+- biz_news
+- blockchain_learning_community
+- general-private
+- ma-msw-udom-gis-web-application
+- msg-badminton-tuesday
+- msg-coaching-platform-dev
+- msg-dev-gis-web-application
+- msg-eyan-lantana-dev
+- msg-japanese-日本語-learner
+- msg-md-cong-doan
+- msg_worklog_app_dev
+- music-time
+blacklist-ignore_fetch: []
