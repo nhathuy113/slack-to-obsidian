@@ -16,8 +16,10 @@ class ClaudeAdapter(LLMAdapter):
         self,
         api_key: str = None,
         model: str = "claude-sonnet-4-20250514",
-        rate_limit_sec: int = 10
+        rate_limit_sec: int = 10,
+        user_map=None,
     ):
+        super().__init__(user_map=user_map)
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         if not self.api_key:
             raise ValueError("ANTHROPIC_API_KEY is required")

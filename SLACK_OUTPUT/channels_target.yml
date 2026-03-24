@@ -5,16 +5,16 @@
 # Channel không nằm trong list nào sẽ bị bỏ qua.
 
 whitelist-fetch_daily:
+- msg-dev-gis-web-application
+- ma-msw-udom-gis-web-application
+critical-fetch_all: 
 - msg-badminton-tuesday
 - msg-coaching-platform-dev
-critical-fetch_all: 
 - biz_news
 - blockchain_learning_community
 - general-private
-- ma-msw-udom-gis-web-application
 - msg-badminton-tuesday
 - msg-coaching-platform-dev
-- msg-dev-gis-web-application
 - msg-eyan-lantana-dev
 - msg-japanese-日本語-learner
 - msg-md-cong-doan

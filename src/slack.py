@@ -3,6 +3,8 @@
 import math
 import os
 import time
+
+from step_log import step_log
 from typing import List, Dict, Any, Optional, Tuple
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -107,6 +109,33 @@ class SlackClient:
 
         return channels
 
+    def get_all_users(self) -> List[Dict[str, Any]]:
+        """users.list (paginate) — cần scope ``users:read``."""
+        members: List[Dict[str, Any]] = []
+        cursor = None
+        try:
+            while True:
+                kwargs: Dict[str, Any] = {"limit": 200}
+                if cursor:
+                    kwargs["cursor"] = cursor
+                kw = dict(kwargs)
+                response = self._retry_on_ratelimit(
+                    lambda: self.client.users_list(**kw)
+                )
+                members.extend(response.get("members", []))
+                cursor = response.get("response_metadata", {}).get("next_cursor")
+                if not cursor:
+                    break
+        except SlackApiError as e:
+            if e.response["error"] == "missing_scope":
+                needed = e.response.get("needed", "unknown")
+                raise ValueError(
+                    f"Slack token missing scopes for users.list. Needed: {needed}\n"
+                    "Update permissions at https://api.slack.com/apps"
+                ) from e
+            raise
+        return members
+
     def _get_starred_channels(self) -> List[Dict[str, Any]]:
         """Get starred items (channels)."""
         try:
@@ -155,21 +184,54 @@ class SlackClient:
         limit: int = 100,
         oldest: str = None
     ) -> List[Dict[str, Any]]:
-        """Fetch messages from a channel; threads include nested ``replies`` lists."""
+        """Fetch messages from a channel; threads include nested ``replies`` lists.
+
+        Paginate ``conversations.history`` đến hết (cursor) để không giới hạn 1 trang.
+        """
         try:
-            kwargs = {
-                "channel": channel_id,
-                "limit": limit
-            }
-            if oldest:
-                kwargs["oldest"] = oldest
-
-            response = self._retry_on_ratelimit(
-                lambda: self.client.conversations_history(**kwargs)
+            step_log(
+                f"[step] slack.get_messages START channel_id={channel_id} "
+                f"oldest={oldest!r}"
             )
-            messages = response.get("messages", [])
+            messages: List[Dict[str, Any]] = []
+            cursor = None
+            raw_batch_total = 0
+            page = 0
+            while True:
+                page += 1
+                kwargs: Dict[str, Any] = {
+                    "channel": channel_id,
+                    "limit": limit,
+                }
+                if oldest:
+                    kwargs["oldest"] = oldest
+                if cursor:
+                    kwargs["cursor"] = cursor
+                kw = dict(kwargs)
+                step_log(
+                    f"[step] slack.conversations.history page={page} channel_id={channel_id} "
+                    f"cursor={'set' if cursor else 'none'}"
+                )
+                response = self._retry_on_ratelimit(
+                    lambda: self.client.conversations_history(**kw)
+                )
+                batch = response.get("messages", [])
+                raw_batch_total += len(batch)
+                messages.extend([m for m in batch if self._is_plain_message(m)])
+                cursor = response.get("response_metadata", {}).get("next_cursor")
+                if not cursor:
+                    break
 
-            messages = [m for m in messages if self._is_plain_message(m)]
+            step_log(
+                f"[step] slack.conversations.history DONE channel_id={channel_id} "
+                f"raw={raw_batch_total} plain={len(messages)} pages={page}"
+            )
+
+            if os.getenv("SLACK_DEBUG", "").lower() in ("1", "true", "yes"):
+                print(
+                    f"[DEBUG] conversations.history done: channel_id={channel_id} "
+                    f"raw_msgs={raw_batch_total} plain_msgs={len(messages)} oldest={oldest!r}"
+                )
 
             for m in messages:
                 rc = m.get("reply_count") or 0
@@ -177,16 +239,60 @@ class SlackClient:
                     rc = int(rc)
                 except (TypeError, ValueError):
                     rc = 0
-                if rc > 0:
-                    m["replies"] = self._get_thread_replies(channel_id, m["ts"])
-                else:
+                if rc == 0:
                     m["replies"] = []
 
+            thread_parents = [
+                m for m in messages if int(m.get("reply_count") or 0) > 0
+            ]
+            nthr = len(thread_parents)
+            step_log(
+                f"[step] slack.conversations.replies PLAN channel_id={channel_id} "
+                f"threads_with_replies={nthr}"
+            )
+            for i, m in enumerate(thread_parents, 1):
+                ts = m["ts"]
+                step_log(
+                    f"[step] slack.conversations.replies FETCH {i}/{nthr} "
+                    f"channel_id={channel_id} thread_ts={ts}"
+                )
+                m["replies"] = self._get_thread_replies(channel_id, ts)
+
+            if os.getenv("SLACK_DEBUG", "").lower() in ("1", "true", "yes"):
+                print(
+                    f"[DEBUG] get_messages return: channel_id={channel_id} "
+                    f"top_level={len(messages)} with_thread_replies="
+                    f"{sum(1 for x in messages if x.get('replies'))}"
+                )
+            step_log(
+                f"[step] slack.get_messages DONE channel_id={channel_id} "
+                f"top_level={len(messages)}"
+            )
             return messages
 
         except SlackApiError as e:
-            if e.response["error"] == "channel_not_found":
+            step_log(
+                f"[step] slack.get_messages FAIL channel_id={channel_id} "
+                f"SlackApiError={e.response.get('error')!r}"
+            )
+            err = e.response["error"]
+            if err == "channel_not_found":
+                if os.getenv("SLACK_DEBUG", "").lower() in ("1", "true", "yes"):
+                    print(
+                        f"[DEBUG] conversations.history channel_not_found: channel_id={channel_id}"
+                    )
                 return []
+            if os.getenv("SLACK_DEBUG", "").lower() in ("1", "true", "yes"):
+                print(
+                    f"[DEBUG] conversations.history SlackApiError: channel_id={channel_id} "
+                    f"error={err!r}"
+                )
+            raise
+        except Exception as e:
+            step_log(
+                f"[step] slack.get_messages FAIL channel_id={channel_id} "
+                f"{type(e).__name__}: {e!r}"
+            )
             raise
 
     def get_channel_name(self, channel_id: str) -> str:

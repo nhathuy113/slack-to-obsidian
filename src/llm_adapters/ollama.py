@@ -15,8 +15,10 @@ class OllamaAdapter(LLMAdapter):
     def __init__(
         self,
         base_url: str = None,
-        model: str = None
+        model: str = None,
+        user_map=None,
     ):
+        super().__init__(user_map=user_map)
         base = base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
         # Ensure /v1 suffix for OpenAI-compatible API
         self.base_url = base.rstrip("/")

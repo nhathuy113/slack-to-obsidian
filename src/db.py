@@ -1,4 +1,8 @@
-"""SQLite database for message deduplication."""
+"""SQLite database for LLM deduplication state.
+
+Tracks which message timestamps have already been sent to the LLM for
+summarization. Does NOT gate raw file writes — only used by the LLM path.
+"""
 
 import sqlite3
 from pathlib import Path
@@ -6,9 +10,12 @@ from typing import List
 
 
 class SeenDB:
-    """Tracks seen message timestamps to avoid reprocessing."""
+    """LLM dedup state: tracks timestamps already summarized, per channel.
 
-    def __init__(self, db_path: str = "seen.db"):
+    Only opened/written when USE_LLM=true. Raw file writes bypass this entirely.
+    """
+
+    def __init__(self, db_path: str = "src/seen.db"):
         self.db_path = Path(db_path)
         self.conn = sqlite3.connect(self.db_path)
         self._init_table()
@@ -49,8 +56,16 @@ class SeenDB:
         self.conn.commit()
 
     def filter_unseen(self, channel_id: str, timestamps: List[str]) -> List[str]:
-        """Return only timestamps that haven't been seen."""
-        return [ts for ts in timestamps if not self.is_seen(channel_id, ts)]
+        """Return only timestamps not yet sent to the LLM."""
+        if not timestamps:
+            return []
+        placeholders = ",".join("?" * len(timestamps))
+        cursor = self.conn.execute(
+            f"SELECT ts FROM seen_messages WHERE channel_id = ? AND ts IN ({placeholders})",
+            [channel_id] + timestamps,
+        )
+        seen = {row[0] for row in cursor.fetchall()}
+        return [ts for ts in timestamps if ts not in seen]
 
     def close(self) -> None:
         """Close the database connection."""

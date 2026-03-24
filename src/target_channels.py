@@ -49,6 +49,11 @@ def read_mapping(path: Path) -> Dict[str, str]:
     return {str(k): str(v) for k, v in data.items() if k and v}
 
 
+def channels_from_mapping(name_to_id: Dict[str, str]) -> List[Dict[str, Any]]:
+    """name → id (channels_mapping.yml) → list ``{id, name}`` cho ``resolve_targets``."""
+    return [{"id": cid, "name": name} for name, cid in sorted(name_to_id.items())]
+
+
 def write_mapping(path: Path, channels: List[Dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     mapping = {c["name"]: c["id"] for c in channels}
@@ -57,6 +62,63 @@ def write_mapping(path: Path, channels: List[Dict[str, Any]]) -> None:
         "# Auto-generated: channel name → channel ID.  Không cần sửa tay.\n" + content,
         encoding="utf-8",
     )
+
+
+# ---------------------------------------------------------------------------
+# users_mapping.yml  (auto-generated: user id → name / real_name / display_name)
+# ---------------------------------------------------------------------------
+
+
+def user_map_from_members(users: List[Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
+    """users.list members → map giống read_users_mapping (để dùng in-memory)."""
+    out: Dict[str, Dict[str, str]] = {}
+    for u in users:
+        uid = u.get("id")
+        if not uid:
+            continue
+        profile = u.get("profile") or {}
+        out[str(uid)] = {
+            "name": str(u.get("name") or ""),
+            "real_name": str(profile.get("real_name") or ""),
+            "display_name": str(profile.get("display_name") or ""),
+        }
+    return out
+
+
+def write_users_mapping(path: Path, users: List[Dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mapping = user_map_from_members(users)
+    content = yaml.dump(mapping, default_flow_style=False, allow_unicode=True, sort_keys=True)
+    path.write_text(
+        "# Auto-generated: Slack user ID → name / real_name / display_name.  Không cần sửa tay.\n"
+        + content,
+        encoding="utf-8",
+    )
+
+
+def mapping_files_ready(mapping_yml: Path, users_mapping_yml: Path) -> bool:
+    """Cả hai file có dữ liệu (không rỗng) → resolve channel/user không cần ``conversations.list`` / ``users.list``."""
+    ch = read_mapping(mapping_yml)
+    um = read_users_mapping(users_mapping_yml)
+    return bool(ch and um)
+
+
+def read_users_mapping(path: Path) -> Dict[str, Dict[str, str]]:
+    if not path.exists():
+        return {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return {}
+    out: Dict[str, Dict[str, str]] = {}
+    for uid, v in raw.items():
+        if not isinstance(v, dict):
+            continue
+        out[str(uid)] = {
+            "name": str(v.get("name") or ""),
+            "real_name": str(v.get("real_name") or ""),
+            "display_name": str(v.get("display_name") or ""),
+        }
+    return out
 
 
 # ---------------------------------------------------------------------------
